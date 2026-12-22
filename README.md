@@ -6,14 +6,14 @@ Pakiet obsługuje Authorization Code z PKCE S256, wymianę i odświeżanie token
 
 ## Instalacja z publicznego repozytorium GitHub
 
-Po opublikowaniu repozytorium (np. `OWNER/sarmacja-oauth-client`) dodaj źródło VCS do aplikacji i zainstaluj stabilny tag:
+Repozytorium pakietu: [levengothon-bot/sarmacja-oauth-client](https://github.com/levengothon-bot/sarmacja-oauth-client).
 
 ```sh
-composer config repositories.sarmacja-oauth-client vcs https://github.com/OWNER/sarmacja-oauth-client
+composer config repositories.sarmacja-oauth-client vcs https://github.com/levengothon-bot/sarmacja-oauth-client
 composer require sarmacja/oauth-client:^1.0
 ```
 
-Wymagany tag repozytorium to `v1.0.0` lub nowsze wydanie `1.x`. Composer automatycznie zainstaluje zależności pakietu:
+Composer automatycznie zainstaluje zależności pakietu:
 
 - `league/oauth2-client` — przepływ OAuth i PKCE,
 - `guzzlehttp/guzzle` — komunikacja HTTP,
@@ -122,5 +122,3 @@ Lista endpointów i wymaganych scope: `https://www.sarmacja.org/api/v2/integracj
 composer install
 composer test
 ```
-
-Przed publicznym udostępnieniem repozytorium dodaj wybraną licencję do `composer.json` i plik `LICENSE`. Sama publiczna widoczność repozytorium nie określa praw do używania i redystrybucji kodu.

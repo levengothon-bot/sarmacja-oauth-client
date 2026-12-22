@@ -2,6 +2,10 @@
     "name": "sarmacja/oauth-client",
     "description": "PHP client for Sarmacja OAuth 2.0, OpenID Connect and API v2.",
     "type": "library",
+    "homepage": "https://github.com/levengothon-bot/sarmacja-oauth-client",
+    "support": {
+        "source": "https://github.com/levengothon-bot/sarmacja-oauth-client"
+    },
     "require": {
         "php": ">=8.2",
         "firebase/php-jwt": "^6.11",
