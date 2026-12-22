@@ -94,7 +94,10 @@ final class OAuthClient
         $this->provider->setPkceCode($codeVerifier);
 
         return TokenSet::fromAccessToken(
-            $this->provider->getAccessToken('authorization_code', ['code' => $code]),
+            $this->provider->getAccessToken('authorization_code', [
+                'code' => $code,
+                'redirect_uri' => $this->redirectUri,
+            ]),
         );
     }
 
