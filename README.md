@@ -9,9 +9,14 @@ Pakiet obsługuje Authorization Code z PKCE S256, wymianę i odświeżanie token
 Repozytorium pakietu: [levengothon-bot/sarmacja-oauth-client](https://github.com/levengothon-bot/sarmacja-oauth-client).
 
 ```sh
-composer config repositories.sarmacja-oauth-client vcs https://github.com/levengothon-bot/sarmacja-oauth-client
-composer require sarmacja/oauth-client:^1.0
+composer config repositories.sarmacja-oauth-client '{"type":"vcs","url":"https://github.com/levengothon-bot/sarmacja-oauth-client","no-api":true}'
+composer require --prefer-source sarmacja/oauth-client:^1.0
 ```
+
+Opcje `no-api` i `--prefer-source` pozwalają Composerowi pobrać pakiet przez
+Git zamiast korzystać z GitHub API i archiwum ZIP. Wymagają zainstalowanego
+Gita. Jeśli nie możesz użyć Gita, poczekaj na odnowienie limitu GitHub API
+albo skonfiguruj token dostępu.
 
 Composer automatycznie zainstaluje zależności pakietu:
 
