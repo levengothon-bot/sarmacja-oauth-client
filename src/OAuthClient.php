@@ -10,6 +10,7 @@ use GuzzleHttp\Client;
 use GuzzleHttp\ClientInterface;
 use JsonException;
 use League\OAuth2\Client\Provider\GenericProvider;
+use Psr\SimpleCache\CacheInterface;
 use stdClass;
 use UnexpectedValueException;
 
@@ -20,6 +21,7 @@ final class OAuthClient
     private readonly string $clientSecret;
     private readonly string $redirectUri;
     private readonly ClientInterface $httpClient;
+    private readonly ?CacheInterface $jwksCache;
     private readonly GenericProvider $provider;
 
     public function __construct(
@@ -28,6 +30,7 @@ final class OAuthClient
         string $clientSecret,
         string $redirectUri,
         ?ClientInterface $httpClient = null,
+        ?CacheInterface $jwksCache = null,
     ) {
         $this->issuer = self::validateHttpsUrl($issuer, 'issuer', true);
         $this->redirectUri = self::validateHttpsUrl($redirectUri, 'redirect URI', false);
@@ -42,6 +45,7 @@ final class OAuthClient
             'connect_timeout' => 5,
             'verify' => true,
         ]);
+        $this->jwksCache = $jwksCache;
         $this->provider = new GenericProvider(
             [
                 'clientId' => $this->clientId,
@@ -117,33 +121,20 @@ final class OAuthClient
             throw new \InvalidArgumentException('An ID Token is required.');
         }
 
-        $response = $this->httpClient->request('GET', $this->issuer . '/.well-known/jwks.json', [
-            'headers' => ['Accept' => 'application/json'],
-            'http_errors' => false,
-        ]);
-        $body = (string) $response->getBody();
-        if ($response->getStatusCode() < 200 || $response->getStatusCode() >= 300) {
-            throw new ApiException($response->getStatusCode(), $body);
-        }
-
-        $jwks = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
-        if (!is_array($jwks) || !is_array($jwks['keys'] ?? null) || $jwks['keys'] === []) {
-            throw new UnexpectedValueException('The issuer returned an invalid JWKS.');
-        }
-        foreach ($jwks['keys'] as $key) {
-            if (
-                !is_array($key)
-                || ($key['kty'] ?? null) !== 'RSA'
-                || ($key['alg'] ?? null) !== 'RS256'
-                || ($key['use'] ?? null) !== 'sig'
-            ) {
-                throw new UnexpectedValueException('The JWKS contains an unsupported signing key.');
-            }
-        }
-
+        $keyId = $this->idTokenKeyId($idToken);
+        [$jwks, $fromCache] = $this->getJwks();
         $keys = JWK::parseKeySet($jwks, 'RS256');
-        if ($keys === []) {
-            throw new UnexpectedValueException('The JWKS contains no trusted RS256 key.');
+        if (
+            !isset($keys[$keyId])
+            && $fromCache
+            && $this->jwksCache !== null
+            && $this->claimUnknownKidRefresh()
+        ) {
+            [$jwks] = $this->getJwks(true);
+            $keys = JWK::parseKeySet($jwks, 'RS256');
+        }
+        if (!isset($keys[$keyId])) {
+            throw new UnexpectedValueException('The ID Token uses an unknown signing key.');
         }
 
         $headers = new stdClass();
@@ -201,6 +192,129 @@ final class OAuthClient
             $claims->sub,
             is_string($name) && $name !== '' ? $name : $claims->sub,
         );
+    }
+
+    /**
+     * @return array{array{keys: list<array<string, mixed>>}, bool}
+     *
+     * @throws ApiException
+     * @throws JsonException
+     * @throws UnexpectedValueException
+     */
+    private function getJwks(bool $forceRefresh = false): array
+    {
+        $cacheKey = 'sarmacja.oauth.jwks.' . hash('sha256', $this->issuer);
+        if (!$forceRefresh && $this->jwksCache !== null) {
+            $cached = $this->jwksCache->get($cacheKey);
+            if ($cached !== null) {
+                return [$this->validateJwks($cached), true];
+            }
+        }
+
+        $response = $this->httpClient->request('GET', $this->issuer . '/.well-known/jwks.json', [
+            'headers' => ['Accept' => 'application/json'],
+            'http_errors' => false,
+        ]);
+        $body = (string) $response->getBody();
+        if ($response->getStatusCode() < 200 || $response->getStatusCode() >= 300) {
+            throw new ApiException($response->getStatusCode(), $body);
+        }
+
+        $jwks = $this->validateJwks(json_decode($body, true, 512, JSON_THROW_ON_ERROR));
+        if ($this->jwksCache !== null) {
+            $ttl = $this->jwksCacheTtl($response->getHeaderLine('Cache-Control'));
+            if ($ttl > 0) {
+                if (!$this->jwksCache->set($cacheKey, $jwks, $ttl)) {
+                    throw new \RuntimeException('Unable to cache the issuer JWKS.');
+                }
+            } elseif (!$this->jwksCache->delete($cacheKey)) {
+                throw new \RuntimeException('Unable to remove the expired issuer JWKS from cache.');
+            }
+        }
+
+        return [$jwks, false];
+    }
+
+    private function claimUnknownKidRefresh(): bool
+    {
+        $refreshKey = 'sarmacja.oauth.jwks-refresh.' . hash('sha256', $this->issuer);
+        if ($this->jwksCache->get($refreshKey, false) === true) {
+            return false;
+        }
+        if (!$this->jwksCache->set($refreshKey, true, 30)) {
+            throw new \RuntimeException('Unable to throttle issuer JWKS refreshes.');
+        }
+
+        return true;
+    }
+
+    /**
+     * @return array{keys: list<array<string, mixed>>}
+     */
+    private function validateJwks(mixed $value): array
+    {
+        if (!is_array($value) || !is_array($value['keys'] ?? null) || $value['keys'] === []) {
+            throw new UnexpectedValueException('The issuer returned an invalid JWKS.');
+        }
+        foreach ($value['keys'] as $key) {
+            if (
+                !is_array($key)
+                || ($key['kty'] ?? null) !== 'RSA'
+                || ($key['alg'] ?? null) !== 'RS256'
+                || ($key['use'] ?? null) !== 'sig'
+            ) {
+                throw new UnexpectedValueException('The JWKS contains an unsupported signing key.');
+            }
+        }
+
+        return $value;
+    }
+
+    private function jwksCacheTtl(string $cacheControl): int
+    {
+        $maxAge = null;
+        foreach (explode(',', strtolower($cacheControl)) as $directive) {
+            $directive = trim($directive);
+            if ($directive === 'no-store' || $directive === 'no-cache') {
+                return 0;
+            }
+            if (preg_match('/^max-age\s*=\s*"?(\d+)"?$/D', $directive, $matches) === 1) {
+                $maxAge = (int) $matches[1];
+            }
+        }
+
+        return min($maxAge ?? 300, 3600);
+    }
+
+    private function idTokenKeyId(string $idToken): string
+    {
+        $segments = explode('.', $idToken);
+        if (count($segments) !== 3 || $segments[0] === '') {
+            throw new UnexpectedValueException('The ID Token is not a valid JWT.');
+        }
+
+        $encodedHeader = $segments[0];
+        if (preg_match('/^[A-Za-z0-9_-]+$/D', $encodedHeader) !== 1) {
+            throw new UnexpectedValueException('The ID Token has an invalid JWT header.');
+        }
+        $base64Header = strtr($encodedHeader, '-_', '+/');
+        $base64Header .= str_repeat('=', (4 - strlen($base64Header) % 4) % 4);
+        $decodedHeader = base64_decode($base64Header, true);
+        if (!is_string($decodedHeader)) {
+            throw new UnexpectedValueException('The ID Token has an invalid JWT header.');
+        }
+
+        $header = json_decode($decodedHeader, false, 512, JSON_THROW_ON_ERROR);
+        if (
+            !$header instanceof stdClass
+            || ($header->alg ?? null) !== 'RS256'
+            || !is_string($header->kid ?? null)
+            || $header->kid === ''
+        ) {
+            throw new UnexpectedValueException('The ID Token has no trusted signing key ID.');
+        }
+
+        return $header->kid;
     }
 
     /**

@@ -49,6 +49,16 @@ header('Location: ' . $session->beginLogin(['openid', 'profile']), true, 302);
 exit;
 ```
 
+Aby buforować JWKS między żądaniami, przekaż opcjonalną implementację
+`Psr\SimpleCache\CacheInterface` jako nazwany argument `jwksCache`. Przy wielu
+workerach PHP użyj współdzielonego magazynu, na przykład Redis lub APCu.
+Czas życia wpisu wynika z `Cache-Control: max-age`; jeśli nagłówek go nie
+określa, wynosi pięć minut, maksymalnie godzinę. Nieznany klucz z bufora
+powoduje odświeżenie, ograniczone do jednego żądania na wystawcę w ciągu
+30 sekund. PSR-16 nie zapewnia atomowej blokady, dlatego równoczesne braki
+w buforze mogą nadal wywołać kilka żądań JWKS. Bez przekazanego bufora JWKS
+jest pobierany przy każdej weryfikacji.
+
 Po powrocie z `/oauth/authorize` helper porównuje `state`, wymienia kod z PKCE,
 weryfikuje ID Token przez JWKS i zapisuje tożsamość oraz tokeny w sesji:
 
