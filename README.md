@@ -94,6 +94,42 @@ jej ciasteczka. Aplikacja musi skonfigurować flagi `Secure`, `HttpOnly` i
 `SameSite` przed `session_start()`. Nie zapisuj `client_secret`, access tokenu
 ani refresh tokenu w HTML, JavaScript ani publicznym repozytorium.
 
+## Service Account
+
+Zaufana aplikacja serwerowa może pobrać token bez logowania mieszkańca, jeśli
+Service Account został włączony w konfiguracji aplikacji OAuth instytucji.
+Token Client Credentials nie zawiera refresh tokenu. Jest ograniczony do
+odczytowych endpointów API v2: `users`, `users/filtered`, `press`,
+`press/feed/{feed_id}`, `press/limited/{feed_id}`, `forum/province-activity`,
+`forum/hearts`, `geo/provinces`, `geo/cities`, `geo/province-cities`,
+`institutions` oraz `cwirek/hash`, a także do `POST /transfers/from-institution`.
+Ten przelew wymaga tokenu Service Account (token użytkownika jest odrzucany) i
+obciąża wyłącznie konto instytucji przypisanej do aplikacji:
+
+```php
+$serviceClient = new OAuthClient(
+    'https://www.sarmacja.org',
+    $_ENV['SARMACJA_CLIENT_ID'],
+    $_ENV['SARMACJA_CLIENT_SECRET'],
+);
+
+$tokens = $serviceClient->clientCredentialsToken();
+$provinces = $serviceClient->getJson('geo/provinces', $tokens->accessToken);
+
+// Wykonuj wyłącznie po świadomym zleceniu przelewu przez aplikację.
+$transfer = $serviceClient->postForm(
+    'transfers/from-institution',
+    $tokens->accessToken,
+    ['recipient' => 'A0001', 'amount' => '1.00', 'title' => 'Przelew aplikacji'],
+    bin2hex(random_bytes(16)),
+);
+```
+
+Token jest krótkotrwały; pobierz nowy przez `clientCredentialsToken()` po jego
+wygaśnięciu. Przelew wymaga unikalnego `Idempotency-Key`; ponawiając to samo
+żądanie po błędzie sieci, zachowaj i użyj ponownie ten sam klucz. Pozostałe
+operacje wykonywane w imieniu mieszkańca nadal wymagają tokenu użytkownika.
+
 ## API v2
 
 Każdy endpoint API wymaga ważnego access tokenu Bearer, również te bez dodatkowego scope:

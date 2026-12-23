@@ -31,18 +31,20 @@ Przykład SDK znajduje się w pliku [`example_oauth_sdk.php`]
 
    ```dotenv
    SARMACJA_OAUTH_ISSUER=https://www.sarmacja.org
+   SARMACJA_OAUTH_MODE=user
    SARMACJA_OAUTH_CLIENT_ID=...
    SARMACJA_OAUTH_CLIENT_SECRET=...
    SARMACJA_OAUTH_REDIRECT_URI=https://twoja-domena.example/example_oauth_sdk.php
    ```
 
-3. W panelu instytucji zarejestruj aplikację OAuth i podaj dokładnie ten sam HTTPS `redirect_uri`. Różnica w ścieżce, domenie lub protokole może uniemożliwić powrót z logowania.
-4. Dodaj `.env` do `.gitignore`. Włącz HTTPS, a przed `session_start()` skonfiguruj bezpieczne ciasteczko sesyjne. Przykład używa APCu do cache JWKS; serwer musi mieć włączone rozszerzenie APCu.
-5. Otwórz aplikację i rozpocznij logowanie przyciskiem. Samo wejście na stronę nie rozpoczyna autoryzacji.
+3. W trybie `user` w panelu instytucji zarejestruj aplikację OAuth i podaj dokładnie ten sam HTTPS `redirect_uri`. Różnica w ścieżce, domenie lub protokole może uniemożliwić powrót z logowania. W trybie `service_account` ustaw `SARMACJA_OAUTH_MODE=service_account`, pomiń `redirect_uri` i włącz Service Account w konfiguracji aplikacji.
+4. Dodaj `.env` do `.gitignore`. W trybie `user` włącz HTTPS, skonfiguruj bezpieczne ciasteczko sesyjne przed `session_start()` i APCu do cache JWKS. Tryb `service_account` nie wymaga sesji PHP ani APCu.
+5. Otwórz aplikację. Tryb `user` rozpoczyna logowanie dopiero po kliknięciu przycisku; `service_account` pobiera dane API bez logowania użytkownika.
 
 ### Co pokazuje przykład
 
 - `OAuthClient` konfiguruje wystawcę oraz poświadczenia klienta, a `OAuthSession` obsługuje sesję OAuth.
+- Tryb `service_account` pobiera token Client Credentials i przykładowe dane z `GET /geo/provinces`; aplikacja musi być aktywna i mieć włączone Service Account. Poza endpointami odczytowymi token ten obsługuje `POST /transfers/from-institution` jako jedyny endpoint transferu; token użytkownika nie jest tam akceptowany.
 - Logowanie wykorzystuje Authorization Code z PKCE S256, parametr `state`, wymianę kodu, weryfikację ID Token przez JWKS oraz odświeżanie tokenu. Po błędzie lub odmowie autoryzacji przykład kończy obsługę czytelnym statusem HTTP.
 - Odczyty API zwracają przykłady żądań `GET`: listę prowincji, listę użytkowników z filtrem `is_homeless=true` i dane zalogowanego użytkownika. Pierwsze dwa nie wymagają dodatkowych scope według komentarzy przykładu, ale nadal wymagają tokenu Bearer. Odczyt `users/{subject}` wymaga `users:read` oraz `users:balance:read`.
 - Formularz powiadomienia wykonuje `POST notifications` z polami `recipient` i `message`; wymaga scope `user:notify`. Formularz ma własny token CSRF, a ponowienie tej samej próby używa zachowanego `Idempotency-Key`.
@@ -54,7 +56,7 @@ Zakresy należy ograniczyć do tych, których faktycznie potrzebuje aplikacja. P
 
 Dokumentacja endpointów wskazana w README pakietu: [API v2 — integracja](https://www.sarmacja.org/api/v2/integracja/renderDoc). 
 
-- Każde żądanie API wymaga tokenu dostępu Bearer, również odczyty bez dodatkowego scope.
+- Każde chronione żądanie API wymaga tokenu dostępu Bearer, również odczyty bez dodatkowego scope. Dokumentacja oznacza endpointy akceptujące token użytkownika lub aplikacji (Service Account), a przelew z konta instytucji jako dostępny wyłącznie dla Service Account; pozostałe wymagają tokenu użytkownika.
 - `postForm()` wysyła dane formularza i wymaga unikalnego `Idempotency-Key`. Przy ponawianiu tej samej operacji po błędzie sieci użyj tego samego klucza; dla nowej operacji wygeneruj nowy.
 - Odpowiedzi API są obsługiwane jako JSON. Błąd HTTP jest zgłaszany jako `ApiException`, która udostępnia `statusCode` i `responseBody`.
 - Klient buduje adresy API z bazowego prefiksu; parametry query należy kodować, a identyfikatory w segmentach ścieżki — bezpiecznie kodować, tak jak `rawurlencode()` w przykładzie.

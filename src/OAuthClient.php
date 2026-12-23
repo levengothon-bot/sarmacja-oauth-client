@@ -19,21 +19,24 @@ final class OAuthClient
     private readonly string $issuer;
     private readonly string $clientId;
     private readonly string $clientSecret;
-    private readonly string $redirectUri;
+    private readonly ?string $redirectUri;
     private readonly ClientInterface $httpClient;
     private readonly ?CacheInterface $jwksCache;
     private readonly GenericProvider $provider;
+    private readonly GenericProvider $clientCredentialsProvider;
 
     public function __construct(
         string $issuer,
         string $clientId,
         string $clientSecret,
-        string $redirectUri,
+        ?string $redirectUri = null,
         ?ClientInterface $httpClient = null,
         ?CacheInterface $jwksCache = null,
     ) {
         $this->issuer = self::validateHttpsUrl($issuer, 'issuer', true);
-        $this->redirectUri = self::validateHttpsUrl($redirectUri, 'redirect URI', false);
+        $this->redirectUri = $redirectUri === null
+            ? null
+            : self::validateHttpsUrl($redirectUri, 'redirect URI', false);
         if (trim($clientId) === '' || trim($clientSecret) === '') {
             throw new \InvalidArgumentException('OAuth client ID and secret are required.');
         }
@@ -46,19 +49,23 @@ final class OAuthClient
             'verify' => true,
         ]);
         $this->jwksCache = $jwksCache;
+        $providerOptions = [
+            'clientId' => $this->clientId,
+            'clientSecret' => $this->clientSecret,
+            'urlAuthorize' => $this->issuer . '/oauth/authorize',
+            'urlAccessToken' => $this->issuer . '/oauth/token',
+            'urlResourceOwnerDetails' => $this->issuer . '/oauth/userinfo',
+            'scopeSeparator' => ' ',
+        ];
+        $collaborators = ['httpClient' => $this->httpClient];
         $this->provider = new GenericProvider(
-            [
-                'clientId' => $this->clientId,
-                'clientSecret' => $this->clientSecret,
-                'redirectUri' => $this->redirectUri,
-                'urlAuthorize' => $this->issuer . '/oauth/authorize',
-                'urlAccessToken' => $this->issuer . '/oauth/token',
-                'urlResourceOwnerDetails' => $this->issuer . '/oauth/userinfo',
+            $providerOptions + [
+                'redirectUri' => $this->redirectUri ?? '',
                 'pkceMethod' => GenericProvider::PKCE_METHOD_S256,
-                'scopeSeparator' => ' ',
             ],
-            ['httpClient' => $this->httpClient],
+            $collaborators,
         );
+        $this->clientCredentialsProvider = new GenericProvider($providerOptions, $collaborators);
     }
 
     /**
@@ -66,6 +73,9 @@ final class OAuthClient
      */
     public function createAuthorizationRequest(array $scopes): AuthorizationRequest
     {
+        if ($this->redirectUri === null) {
+            throw new \InvalidArgumentException('An HTTPS redirect URI is required for authorization code flow.');
+        }
         if ($scopes === [] || !array_is_list($scopes)) {
             throw new \InvalidArgumentException('At least one OAuth scope is required.');
         }
@@ -87,6 +97,9 @@ final class OAuthClient
 
     public function exchangeAuthorizationCode(string $code, string $codeVerifier): TokenSet
     {
+        if ($this->redirectUri === null) {
+            throw new \InvalidArgumentException('An HTTPS redirect URI is required for authorization code flow.');
+        }
         if (trim($code) === '' || trim($codeVerifier) === '') {
             throw new \InvalidArgumentException('Authorization code and PKCE verifier are required.');
         }
@@ -110,6 +123,13 @@ final class OAuthClient
         return TokenSet::fromAccessToken(
             $this->provider->getAccessToken('refresh_token', ['refresh_token' => $refreshToken]),
             true,
+        );
+    }
+
+    public function clientCredentialsToken(): TokenSet
+    {
+        return TokenSet::fromAccessToken(
+            $this->clientCredentialsProvider->getAccessToken('client_credentials'),
         );
     }
 

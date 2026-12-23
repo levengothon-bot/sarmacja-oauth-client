@@ -11,6 +11,7 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use Firebase\JWT\JWT;
 use PHPUnit\Framework\TestCase;
+use Psr\SimpleCache\CacheInterface;
 use Psr\Http\Message\RequestInterface;
 use GuzzleHttp\Psr7\Response;
 use Sarmacja\OAuthClient\AuthenticationRequiredException;
@@ -76,6 +77,56 @@ final class OAuthClientTest extends TestCase
 
         $this->expectException(InvalidArgumentException::class);
         $client->createAuthorizationRequest([]);
+    }
+
+    public function testAuthorizationCodeFlowRequiresRedirectUri(): void
+    {
+        $client = new OAuthClient(
+            'https://www.sarmacja.org',
+            'client-id',
+            'client-secret',
+        );
+
+        $this->expectException(InvalidArgumentException::class);
+        $client->createAuthorizationRequest(['openid']);
+    }
+
+    public function testClientCredentialsTokenRequestNeedsNoRedirectUri(): void
+    {
+        $history = [];
+        $stack = HandlerStack::create(new MockHandler([
+            new Response(
+                200,
+                ['Content-Type' => 'application/json'],
+                '{"token_type":"Bearer","expires_in":300,"access_token":"service-access-token"}',
+            ),
+        ]));
+        $stack->push(Middleware::history($history));
+        $client = new OAuthClient(
+            'https://www.sarmacja.org',
+            'client-id',
+            'client-secret',
+            httpClient: new Client(['handler' => $stack]),
+        );
+
+        $tokens = $client->clientCredentialsToken();
+
+        self::assertSame('service-access-token', $tokens->accessToken);
+        self::assertNull($tokens->refreshToken);
+        self::assertNull($tokens->idToken);
+        self::assertCount(1, $history);
+        self::assertSame('POST', $history[0]['request']->getMethod());
+        self::assertSame(
+            'https://www.sarmacja.org/oauth/token',
+            (string) $history[0]['request']->getUri(),
+        );
+        $formFields = [];
+        parse_str((string) $history[0]['request']->getBody(), $formFields);
+        self::assertSame([
+            'client_id' => 'client-id',
+            'client_secret' => 'client-secret',
+            'grant_type' => 'client_credentials',
+        ], $formFields);
     }
 
     public function testApiRequestRejectsAbsoluteUrlBeforeSendingBearerToken(): void
@@ -172,7 +223,7 @@ final class OAuthClientTest extends TestCase
         self::assertSame(['recipient' => 'AB123', 'message' => 'Hello'], $formFields);
     }
 
-    public function testIdTokenValidationVerifiesJwksIssuerAndAudience(): void
+    public function testIdTokenValidationVerifiesClaimsAndCachesJwks(): void
     {
         $configPath = tempnam(sys_get_temp_dir(), 'sarmacja-openssl-');
         if ($configPath === false) {
@@ -233,21 +284,40 @@ final class OAuthClientTest extends TestCase
 
         $httpClient = new Client([
             'handler' => HandlerStack::create(new MockHandler([
-                new Response(200, ['Content-Type' => 'application/json'], json_encode($jwks, JSON_THROW_ON_ERROR)),
+                new Response(
+                    200,
+                    ['Content-Type' => 'application/json', 'Cache-Control' => 'public, max-age=120'],
+                    json_encode($jwks, JSON_THROW_ON_ERROR),
+                ),
             ])),
         ]);
+        $jwksCache = $this->createMock(CacheInterface::class);
+        $jwksCache->expects(self::exactly(2))
+            ->method('get')
+            ->willReturnOnConsecutiveCalls(null, $jwks);
+        $jwksCache->expects(self::once())
+            ->method('set')
+            ->with(
+                'sarmacja.oauth.jwks.' . hash('sha256', 'https://www.sarmacja.org'),
+                $jwks,
+                120,
+            )
+            ->willReturn(true);
         $client = new OAuthClient(
             'https://www.sarmacja.org',
             'client-id',
             'client-secret',
             'https://client.example/callback',
             $httpClient,
+            $jwksCache,
         );
 
         $identity = $client->verifyIdToken($idToken);
+        $cachedIdentity = $client->verifyIdToken($idToken);
 
         self::assertSame('AB123', $identity->subject);
         self::assertSame('Test User', $identity->name);
+        self::assertSame($identity->subject, $cachedIdentity->subject);
     }
 
     public function testSessionHelperValidatesCsrfTokens(): void
